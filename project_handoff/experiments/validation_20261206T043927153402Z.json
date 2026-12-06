@@ -1,0 +1,135 @@
+{
+  "scope": "Validation-only exploratory direction comparison. Test split not evaluated.",
+  "target": "BTCUSDT",
+  "partner": "ETHUSDT",
+  "horizon": 1,
+  "features": [
+    "returns",
+    "sma_14",
+    "ema_12",
+    "rsi_14",
+    "rolling_volatility",
+    "volume_change",
+    "volume_sma_14",
+    "atr_14"
+  ],
+  "train_samples": 6080,
+  "validation_samples": 1315,
+  "training_first_origin": "2025-12-08 02:00:00+00:00",
+  "training_last_label": "2026-08-18 10:00:00+00:00",
+  "validation_first_origin": "2026-08-18 11:00:00+00:00",
+  "validation_last_label": "2026-10-12 06:00:00+00:00",
+  "validation_up_fraction": 0.511787072243346,
+  "metrics": {
+    "majority_train": {
+      "accuracy": 0.488212927756654,
+      "balanced_accuracy": 0.5,
+      "f1_up": 0.0
+    },
+    "logistic": {
+      "accuracy": 0.5209125475285171,
+      "balanced_accuracy": 0.5232649641489957,
+      "f1_up": 0.475
+    },
+    "logistic_balanced": {
+      "accuracy": 0.5254752851711026,
+      "balanced_accuracy": 0.5270051334749783,
+      "f1_up": 0.49919743178170145
+    },
+    "hist_gradient_boosting": {
+      "accuracy": 0.5193916349809886,
+      "balanced_accuracy": 0.5219225766433832,
+      "f1_up": 0.4689075630252101
+    }
+  },
+  "warning": "Exploratory single validation period; not evidence of generalization or investment performance.",
+  "walk_forward": [
+    {
+      "prefix_fraction": 0.6,
+      "training_last_label": "2026-05-08 01:00:00+00:00",
+      "validation_first_origin": "2026-05-08 02:00:00+00:00",
+      "validation_last_label": "2026-06-09 23:00:00+00:00",
+      "validation_samples": 789,
+      "metrics": {
+        "majority_train": {
+          "accuracy": 0.4803548795944233,
+          "balanced_accuracy": 0.5,
+          "f1_up": 0.648972602739726
+        },
+        "logistic": {
+          "accuracy": 0.5031685678073511,
+          "balanced_accuracy": 0.5133728039127357,
+          "f1_up": 0.5991820040899796
+        },
+        "logistic_balanced": {
+          "accuracy": 0.5057034220532319,
+          "balanced_accuracy": 0.5156123302657829,
+          "f1_up": 0.5987654320987654
+        },
+        "hist_gradient_boosting": {
+          "accuracy": 0.48542458808618505,
+          "balanced_accuracy": 0.4876214685629706,
+          "f1_up": 0.5036674816625917
+        }
+      }
+    },
+    {
+      "prefix_fraction": 0.72,
+      "training_last_label": "2026-06-07 18:00:00+00:00",
+      "validation_first_origin": "2026-06-07 19:00:00+00:00",
+      "validation_last_label": "2026-07-17 06:00:00+00:00",
+      "validation_samples": 947,
+      "metrics": {
+        "majority_train": {
+          "accuracy": 0.5058078141499472,
+          "balanced_accuracy": 0.5,
+          "f1_up": 0.0
+        },
+        "logistic": {
+          "accuracy": 0.5279831045406547,
+          "balanced_accuracy": 0.529501900326535,
+          "f1_up": 0.5802816901408451
+        },
+        "logistic_balanced": {
+          "accuracy": 0.5237592397043295,
+          "balanced_accuracy": 0.5260380422175829,
+          "f1_up": 0.5998225377107365
+        },
+        "hist_gradient_boosting": {
+          "accuracy": 0.5121436114044351,
+          "balanced_accuracy": 0.5144331138590011,
+          "f1_up": 0.5904255319148937
+        }
+      }
+    },
+    {
+      "prefix_fraction": 0.84,
+      "training_last_label": "2026-07-08 12:00:00+00:00",
+      "validation_first_origin": "2026-07-08 13:00:00+00:00",
+      "validation_last_label": "2026-08-23 13:00:00+00:00",
+      "validation_samples": 1104,
+      "metrics": {
+        "majority_train": {
+          "accuracy": 0.49094202898550726,
+          "balanced_accuracy": 0.5,
+          "f1_up": 0.0
+        },
+        "logistic": {
+          "accuracy": 0.5190217391304348,
+          "balanced_accuracy": 0.5192085461779885,
+          "f1_up": 0.5185856754306437
+        },
+        "logistic_balanced": {
+          "accuracy": 0.5253623188405797,
+          "balanced_accuracy": 0.5244842484012029,
+          "f1_up": 0.5513698630136986
+        },
+        "hist_gradient_boosting": {
+          "accuracy": 0.5126811594202898,
+          "balanced_accuracy": 0.5121272209163372,
+          "f1_up": 0.5313588850174216
+        }
+      }
+    }
+  ]
+}

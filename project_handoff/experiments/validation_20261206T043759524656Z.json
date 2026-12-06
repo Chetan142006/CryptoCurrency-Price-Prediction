@@ -1,0 +1,46 @@
+{
+  "scope": "Validation-only exploratory direction comparison. Test split not evaluated.",
+  "target": "BTCUSDT",
+  "partner": "ETHUSDT",
+  "horizon": 1,
+  "features": [
+    "returns",
+    "sma_14",
+    "ema_12",
+    "rsi_14",
+    "rolling_volatility",
+    "volume_change",
+    "volume_sma_14",
+    "atr_14"
+  ],
+  "train_samples": 6080,
+  "validation_samples": 1315,
+  "training_first_origin": "2025-12-08 02:00:00+00:00",
+  "training_last_label": "2026-08-18 10:00:00+00:00",
+  "validation_first_origin": "2026-08-18 11:00:00+00:00",
+  "validation_last_label": "2026-10-12 06:00:00+00:00",
+  "validation_up_fraction": 0.511787072243346,
+  "metrics": {
+    "majority_train": {
+      "accuracy": 0.488212927756654,
+      "balanced_accuracy": 0.5,
+      "f1_up": 0.0
+    },
+    "logistic": {
+      "accuracy": 0.5209125475285171,
+      "balanced_accuracy": 0.5232649641489957,
+      "f1_up": 0.475
+    },
+    "logistic_balanced": {
+      "accuracy": 0.5254752851711026,
+      "balanced_accuracy": 0.5270051334749783,
+      "f1_up": 0.49919743178170145
+    },
+    "hist_gradient_boosting": {
+      "accuracy": 0.5193916349809886,
+      "balanced_accuracy": 0.5219225766433832,
+      "f1_up": 0.4689075630252101
+    }
+  },
+  "warning": "Exploratory single validation period; not evidence of generalization or investment performance."
+}
