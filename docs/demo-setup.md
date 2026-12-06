@@ -24,6 +24,11 @@ database private and use this configuration only for a local demonstration.
 
    Backfill uses Binance public market data and may take time. It inserts
    missing closed candles without overwriting existing records.
+
+   Database initialization creates tables for users, sessions, assets, market
+   candles, features, pairs, model versions, predictions, watchlists and
+   preferences. It also seeds supported assets. Unique constraints protect
+   candle and asset identities.
 4. Forecasts require compatible model artifacts under `results/pairwise/`.
    These are local research outputs and must be transferred securely if absent.
    Alternatively train each desired directed target/partner and horizon, e.g.:

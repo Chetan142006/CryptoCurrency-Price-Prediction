@@ -21,4 +21,5 @@
 
 PostgreSQL is not installed on this computer, so a live PostgreSQL connection
 cannot be verified until it is installed and a local database is created. The
-required commands are documented in `docs/database-local-setup.md`.
+required commands are documented in `docs/demo-setup.md` and
+`project_handoff/README.md`.
