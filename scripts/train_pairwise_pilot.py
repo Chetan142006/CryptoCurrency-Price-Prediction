@@ -28,6 +28,7 @@ def main():
     parser.add_argument("--target", default="BTCUSDT")
     parser.add_argument("--partner", default="ETHUSDT")
     parser.add_argument("--horizon", type=int, choices=[1, 4], default=1)
+    parser.add_argument("--single-only", action="store_true", help="Train only the single-coin model.")
     args = parser.parse_args()
     torch.manual_seed(42)
     np.random.seed(42)
@@ -52,10 +53,11 @@ def main():
               "training_origins": [str(train.timestamps[0]), str(train.timestamps[-1])],
               "validation_origins": [str(validation.timestamps[0]), str(validation.timestamps[-1])],
               "validation_last_label": str(validation.target_timestamps[-1]),
-              "seed": 42, "epochs": 5,
+              "seed": 42, "epochs": 64,
               "evaluation": "validation only; test set untouched", "models": {}}
 
-    for variant in ("single", "pair_without_relationship", "pair_with_relationship"):
+    variants = ("single",) if args.single_only else ("single", "pair_without_relationship", "pair_with_relationship")
+    for variant in variants:
         torch.manual_seed(42)
         paired = variant != "single"
         include_relationship = variant == "pair_with_relationship"
@@ -68,7 +70,7 @@ def main():
         val_rel = torch.tensor(validation.relationship if include_relationship else np.zeros_like(validation.relationship), dtype=torch.float32)
         best_loss, best_state, best_epoch = float("inf"), None, 0
         started = time.perf_counter()
-        for epoch in range(1, 6):
+        for epoch in range(1, 65):
             model.train()
             for bx, br, by in loader:
                 result = model(bx, br) if paired else model(bx)

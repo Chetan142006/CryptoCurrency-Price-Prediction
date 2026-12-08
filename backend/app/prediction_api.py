@@ -5,6 +5,9 @@ from pathlib import Path
 
 import asyncio
 import logging
+import subprocess
+import sys
+import threading
 
 import numpy as np
 import pandas as pd
@@ -23,8 +26,10 @@ from src.models.pairwise_multitask import PairwiseMultiTaskModel
 from src.training.model_artifact import load_model_artifact
 
 router = APIRouter(prefix="/api/predictions", tags=["predictions"])
-MODEL_ROOT = Path("results/pairwise")
+PROJECT_ROOT = Path(__file__).resolve().parents[2]
+MODEL_ROOT = PROJECT_ROOT / "results" / "pairwise"
 logger = logging.getLogger(__name__)
+training_lock = threading.Lock()
 
 
 class ForecastRequest(BaseModel):
@@ -32,6 +37,33 @@ class ForecastRequest(BaseModel):
     partner: str | None = None
     horizon: int = 1
     model: str = "single"
+
+
+@router.post("/train-single-forecast", dependencies=[Depends(require_same_origin)])
+def train_single_forecast(body: ForecastRequest, user: User = Depends(current_user), session: Session = Depends(database)):
+    """Train the requested single model, then create a forecast from its saved artifact."""
+    target = body.target.upper()
+    partner = body.partner.upper() if body.partner else next((s for s in ("BTCUSDT", "ETHUSDT", "BNBUSDT") if s != target), "")
+    supported = set(session.scalars(select(Asset.symbol).where(Asset.symbol.in_([target, partner]), Asset.is_supported.is_(True))).all())
+    if target == partner or body.horizon not in (1, 4) or target not in supported or partner not in supported:
+        raise HTTPException(422, "Select two different supported assets and a 1-hour or 4-hour horizon")
+    if not training_lock.acquire(blocking=False):
+        raise HTTPException(409, "Another model is training. Please wait for it to finish.")
+    try:
+        try:
+            result = subprocess.run(
+                [sys.executable, "-m", "scripts.train_pairwise_pilot", "--target", target,
+                 "--partner", partner, "--horizon", str(body.horizon), "--single-only"],
+                cwd=PROJECT_ROOT, capture_output=True, text=True, timeout=600, check=False,
+            )
+        except subprocess.TimeoutExpired as error:
+            raise HTTPException(504, "Model training timed out after 10 minutes") from error
+        if result.returncode:
+            logger.error("Single-model training failed: %s", result.stderr[-4000:])
+            raise HTTPException(422, "Training failed. Check that both assets have sufficient aligned closed hourly candles; see backend logs for details.")
+        return forecast(ForecastRequest(target=target, partner=partner, horizon=body.horizon, model="single"), user, session)
+    finally:
+        training_lock.release()
 
 
 def select_artifact(target, partner, horizon, variant):

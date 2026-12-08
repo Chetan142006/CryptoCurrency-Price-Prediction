@@ -14,6 +14,33 @@ from tests.test_auth_api import make_client
 from tests.test_paired_dataset import market_frame
 
 
+def test_train_single_forecast_runs_requested_horizon(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    client, factory = make_client(tmp_path)
+    client.app.include_router(prediction_router)
+    credentials = {"email": "training@example.com", "password": "a-long-test-password"}
+    client.post("/api/auth/register", json={"name": "Training", **credentials})
+    client.post("/api/auth/login", json=credentials)
+    with factory() as session:
+        session.add_all([Asset(symbol="BTCUSDT", base_asset="BTC", quote_asset="USDT", display_name="BTC"),
+                         Asset(symbol="ETHUSDT", base_asset="ETH", quote_asset="USDT", display_name="ETH")])
+        session.commit()
+    calls = []
+    def run(command, **kwargs):
+        calls.append(command)
+        return SimpleNamespace(returncode=0, stderr="")
+    monkeypatch.setattr("backend.app.prediction_api.subprocess.run", run)
+    monkeypatch.setattr("backend.app.prediction_api.forecast", lambda body, user, session: {"horizon": body.horizon})
+    for horizon in (1, 4):
+        response = client.post("/api/predictions/train-single-forecast", json={"target": "BTCUSDT", "partner": "ETHUSDT", "horizon": horizon})
+        assert response.status_code == 200, response.text
+        assert response.json()["horizon"] == horizon
+        assert calls[-1][-3:] == ["--horizon", str(horizon), "--single-only"]
+    invalid = client.post("/api/predictions/train-single-forecast", json={"target": "BTCUSDT", "partner": "BTCUSDT", "horizon": 1})
+    assert invalid.status_code == 422
+    assert len(calls) == 2
+
+
 def test_forecast_saves_and_settles_with_closed_future_candle(tmp_path, monkeypatch):
     client, factory = make_client(tmp_path)
     client.app.include_router(prediction_router)

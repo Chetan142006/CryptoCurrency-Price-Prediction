@@ -1,245 +1,61 @@
+"""Chronological, mini-batch PyTorch experiment runner."""
 from __future__ import annotations
-
-import json
+import copy
 from pathlib import Path
-from typing import Dict, List, Optional
-
+from typing import Dict, Optional
 import numpy as np
-import pandas as pd
 import torch
-
+from torch.utils.data import DataLoader, TensorDataset
 from src.models.baseline import SingleTaskLSTM
-from src.models.full_relational_model import RelationalMultiTaskModel
 from src.models.multitask import MultiTaskLSTM
+from src.models.full_relational_model import RelationalMultiTaskModel
 from src.training.evaluation import compute_classification_metrics, compute_regression_metrics
-from src.training.dataset_builder import DatasetBuilder
-
 
 class ExperimentRunner:
-    """Simple experimental runner for train/validation/test evaluation on a chronological split."""
-
-    def __init__(self, device: Optional[str] = None, checkpoint_dir: Optional[str] = None):
-        self.device = torch.device(device or ("cuda" if torch.cuda.is_available() else "cpu"))
-        self.checkpoint_dir = Path(checkpoint_dir) if checkpoint_dir else None
-        if self.checkpoint_dir:
-            self.checkpoint_dir.mkdir(parents=True, exist_ok=True)
-
-    def _save_checkpoint(self, model: torch.nn.Module, name: str, input_dim: int, hidden_dim: int) -> Optional[str]:
-        if self.checkpoint_dir is None:
-            return None
-        path = self.checkpoint_dir / f"{name}.pt"
-        torch.save(
-            {
-                "model_state_dict": model.state_dict(),
-                "model": name,
-                "input_dim": input_dim,
-                "hidden_dim": hidden_dim,
-            },
-            path,
-        )
-        return str(path)
-
-    def chronological_split(self, dataset: Dict[str, np.ndarray], train_ratio: float = 0.7, val_ratio: float = 0.15, test_ratio: float = 0.15):
-        if not np.isclose(train_ratio + val_ratio + test_ratio, 1.0):
-            raise ValueError("Ratios must sum to 1.0")
-
-        n = len(dataset["X"])
-        train_end = int(n * train_ratio)
-        val_end = int(n * (train_ratio + val_ratio))
-
-        return {
-            "train": {key: val[:train_end] for key, val in dataset.items()},
-            "val": {key: val[train_end:val_end] for key, val in dataset.items()},
-            "test": {key: val[val_end:] for key, val in dataset.items()},
-        }
-
-    def _prepare_tensor(self, values: np.ndarray) -> torch.Tensor:
-        return torch.tensor(values, dtype=torch.float32).to(self.device)
-
-    @staticmethod
-    def _price_target_scaler(values: np.ndarray) -> tuple[float, float]:
-        mean = float(np.mean(values))
-        std = float(np.std(values))
-        return mean, std if std >= 1e-8 else 1.0
-
-    def _target_values(self, split: Dict[str, Dict[str, np.ndarray]], target_key: str):
-        if target_key not in split["train"]:
-            raise ValueError(f"Dataset is missing target key '{target_key}'.")
-        metric_key = "price" if target_key == "y_price" else "return"
-        return split["train"][target_key], split["val"][target_key], metric_key
-
-    def run_single_task_price_experiment(self, dataset: Dict[str, np.ndarray], input_dim: int, hidden_dim: int = 32, epochs: int = 5, lr: float = 1e-3, target_key: str = "y_price"):
-        split = self.chronological_split(dataset)
-        model = SingleTaskLSTM(input_dim=input_dim, hidden_dim=hidden_dim, task="price").to(self.device)
-        optimizer = torch.optim.Adam(model.parameters(), lr=lr)
-        criterion = torch.nn.MSELoss()
-        train_target, val_target, metric_key = self._target_values(split, target_key)
-        target_mean, target_std = self._price_target_scaler(train_target)
-        train_target_scaled = (train_target - target_mean) / target_std
-
-        for _ in range(epochs):
-            model.train()
-            x = self._prepare_tensor(split["train"]["X"])
-            y = self._prepare_tensor(train_target_scaled)
-            optimizer.zero_grad()
-            pred = model(x)
-            loss = criterion(pred, y)
-            loss.backward()
-            optimizer.step()
-
-        model.eval()
-        with torch.no_grad():
-            val_pred = model(self._prepare_tensor(split["val"]["X"]))
-            test_pred = model(self._prepare_tensor(split["test"]["X"]))
-
-        metrics = compute_regression_metrics(val_target, val_pred.cpu().numpy() * target_std + target_mean)
-        test_metrics = compute_regression_metrics(
-            split["test"][target_key],
-            test_pred.cpu().numpy() * target_std + target_mean,
-        )
-        model_name = "single_task_price" if metric_key == "price" else "single_task_return"
-        checkpoint_path = self._save_checkpoint(model, model_name, input_dim, hidden_dim)
-        return {
-            "model": model_name,
-            "metrics": metrics,
-            "test_metrics": test_metrics,
-            "loss": float(loss.item()),
-            "checkpoint": checkpoint_path,
-        }
-
-    def run_multitask_experiment(self, dataset: Dict[str, np.ndarray], input_dim: int, hidden_dim: int = 32, epochs: int = 5, lr: float = 1e-3, target_key: str = "y_price"):
-        split = self.chronological_split(dataset)
-        model = MultiTaskLSTM(input_dim=input_dim, hidden_dim=hidden_dim).to(self.device)
-        optimizer = torch.optim.Adam(model.parameters(), lr=lr)
-        train_target, val_target, metric_key = self._target_values(split, target_key)
-        target_mean, target_std = self._price_target_scaler(train_target)
-        train_target_scaled = (train_target - target_mean) / target_std
-
-        for _ in range(epochs):
-            model.train()
-            x = self._prepare_tensor(split["train"]["X"])
-            pred = model(x)
-
-            price_loss = torch.nn.MSELoss()(pred["price"], self._prepare_tensor(train_target_scaled))
-            direction_loss = torch.nn.BCELoss()(pred["direction"], self._prepare_tensor(split["train"]["y_direction"]))
-            volatility_loss = torch.nn.MSELoss()(pred["volatility"], self._prepare_tensor(split["train"]["y_volatility"]))
-            loss = price_loss + direction_loss + volatility_loss
-
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-
-        model.eval()
-        with torch.no_grad():
-            val_pred = model(self._prepare_tensor(split["val"]["X"]))
-            test_pred = model(self._prepare_tensor(split["test"]["X"]))
-        target_metrics = compute_regression_metrics(val_target, val_pred["price"].cpu().numpy() * target_std + target_mean)
-        val_direction_metrics = compute_classification_metrics(split["val"]["y_direction"].astype(int), (val_pred["direction"].cpu().numpy() >= 0.5).astype(int))
-        test_target_metrics = compute_regression_metrics(
-            split["test"][target_key],
-            test_pred["price"].cpu().numpy() * target_std + target_mean,
-        )
-        test_direction_metrics = compute_classification_metrics(
-            split["test"]["y_direction"].astype(int),
-            (test_pred["direction"].cpu().numpy() >= 0.5).astype(int),
-        )
-        checkpoint_path = self._save_checkpoint(model, "multitask", input_dim, hidden_dim)
-
-        return {
-            "model": "multitask" if metric_key == "price" else "multitask_return",
-            "metrics": {
-                metric_key: target_metrics,
-                "direction": val_direction_metrics,
-            },
-            "test_metrics": {
-                metric_key: test_target_metrics,
-                "direction": test_direction_metrics,
-            },
-            "loss": float(loss.item()),
-            "checkpoint": checkpoint_path,
-        }
-
-    def run_relational_experiment(self, dataset: Dict[str, np.ndarray], input_dim: int, hidden_dim: int = 32, epochs: int = 5, lr: float = 1e-3, num_coins: Optional[int] = None, target_key: str = "y_price"):
-        split = self.chronological_split(dataset)
-
-        train_x = split["train"].get("X_relational", split["train"]["X"])
-        val_x = split["val"].get("X_relational", split["val"]["X"])
-        test_x = split["test"].get("X_relational", split["test"]["X"])
-        if train_x.ndim == 3:
-            train_x = train_x[:, None, :, :]
-            val_x = val_x[:, None, :, :]
-            test_x = test_x[:, None, :, :]
-            num_coins = 1
-
-        if train_x.ndim != 4:
-            raise ValueError(f"Expected X shape (batch, coins, seq_len, features), got {tuple(train_x.shape)}")
-
-        if num_coins is None:
-            num_coins = train_x.shape[1]
-        num_coins = min(num_coins, train_x.shape[1])
-        if num_coins == 0:
-            raise ValueError("At least one coin is required for the relational model.")
-
-        train_x = train_x[:, :num_coins, :, :]
-        val_x = val_x[:, :num_coins, :, :]
-        test_x = test_x[:, :num_coins, :, :]
-
-        train_corr = split["train"].get("correlation_matrix")
-        val_corr = split["val"].get("correlation_matrix")
-        test_corr = split["test"].get("correlation_matrix")
-        if train_corr is None or val_corr is None or test_corr is None:
-            train_corr = np.tile(np.eye(num_coins, dtype=np.float32), (len(train_x), 1, 1))
-            val_corr = np.tile(np.eye(num_coins, dtype=np.float32), (len(val_x), 1, 1))
-            test_corr = np.tile(np.eye(num_coins, dtype=np.float32), (len(test_x), 1, 1))
-
-        model = RelationalMultiTaskModel(input_dim=input_dim, hidden_dim=hidden_dim, num_coins=num_coins).to(self.device)
-        optimizer = torch.optim.Adam(model.parameters(), lr=lr)
-        train_target, val_target, metric_key = self._target_values(split, target_key)
-        target_mean, target_std = self._price_target_scaler(train_target)
-        train_target_scaled = (train_target - target_mean) / target_std
-
-        for _ in range(epochs):
-            model.train()
-            x = self._prepare_tensor(train_x)
-            pred = model(x, self._prepare_tensor(train_corr))
-
-            price_loss = torch.nn.MSELoss()(pred["price"], self._prepare_tensor(train_target_scaled))
-            direction_loss = torch.nn.BCELoss()(pred["direction"], self._prepare_tensor(split["train"]["y_direction"]))
-            volatility_loss = torch.nn.MSELoss()(pred["volatility"], self._prepare_tensor(split["train"]["y_volatility"]))
-            loss = price_loss + direction_loss + volatility_loss
-
-            optimizer.zero_grad()
-            loss.backward()
-            optimizer.step()
-
-        model.eval()
-        with torch.no_grad():
-            val_pred = model(self._prepare_tensor(val_x), self._prepare_tensor(val_corr))
-            test_pred = model(self._prepare_tensor(test_x), self._prepare_tensor(test_corr))
-
-        target_metrics = compute_regression_metrics(val_target, val_pred["price"].cpu().numpy() * target_std + target_mean)
-        val_direction_metrics = compute_classification_metrics(split["val"]["y_direction"].astype(int), (val_pred["direction"].cpu().numpy() >= 0.5).astype(int))
-        test_target_metrics = compute_regression_metrics(
-            split["test"][target_key],
-            test_pred["price"].cpu().numpy() * target_std + target_mean,
-        )
-        test_direction_metrics = compute_classification_metrics(
-            split["test"]["y_direction"].astype(int),
-            (test_pred["direction"].cpu().numpy() >= 0.5).astype(int),
-        )
-        checkpoint_path = self._save_checkpoint(model, "relational_multitask", input_dim, hidden_dim)
-
-        return {
-            "model": "relational_multitask" if metric_key == "price" else "relational_multitask_return",
-            "metrics": {
-                metric_key: target_metrics,
-                "direction": val_direction_metrics,
-            },
-            "test_metrics": {
-                metric_key: test_target_metrics,
-                "direction": test_direction_metrics,
-            },
-            "loss": float(loss.item()),
-            "checkpoint": checkpoint_path,
-            "attention_shape": tuple(val_pred["attention"].shape),
-        }
+ def __init__(self,device:Optional[str]=None,checkpoint_dir:Optional[str]=None):
+  self.device=torch.device(device or ('cuda' if torch.cuda.is_available() else 'cpu')); self.checkpoint_dir=Path(checkpoint_dir) if checkpoint_dir else None
+  if self.checkpoint_dir:self.checkpoint_dir.mkdir(parents=True,exist_ok=True)
+ def chronological_split(self,dataset,train_ratio=.7,val_ratio=.15,test_ratio=.15):
+  if not np.isclose(train_ratio+val_ratio+test_ratio,1):raise ValueError('Ratios must sum to 1.0')
+  n=len(dataset['X']); a,b=int(n*train_ratio),int(n*(train_ratio+val_ratio))
+  if not a or a==b or b==n:raise ValueError('Split ratios leave an empty chronological partition.')
+  return {k:{name:v[s] for name,v in dataset.items()} for k,s in {'train':slice(None,a),'val':slice(a,b),'test':slice(b,None)}.items()}
+ def _t(self,x):return torch.as_tensor(x,dtype=torch.float32,device=self.device)
+ @staticmethod
+ def _scale(x):
+  m,s=float(np.mean(x)),float(np.std(x));return m,s if s>=1e-8 else 1.
+ def _fit(self,model,train_x,val_x,train_y,val_y,predict,loss,epochs,batch_size,lr,patience,lr_patience,lr_factor,min_lr):
+  loader=DataLoader(TensorDataset(*[self._t(x) for x in train_x],self._t(train_y)),batch_size=min(batch_size,len(train_y)),shuffle=True)
+  vx=tuple(self._t(x) for x in val_x);vy=self._t(val_y);opt=torch.optim.Adam(model.parameters(),lr=lr);sch=torch.optim.lr_scheduler.ReduceLROnPlateau(opt,'min',factor=lr_factor,patience=lr_patience,min_lr=min_lr);best=float('inf');state=None;stale=0;history=[]
+  for epoch in range(1,epochs+1):
+   model.train();total=count=0
+   for *x,y in loader:
+    opt.zero_grad(set_to_none=True);l=loss(predict(model,*x),y);l.backward();opt.step();total+=l.item()*len(y);count+=len(y)
+   model.eval()
+   with torch.no_grad():vl=float(loss(predict(model,*vx),vy))
+   sch.step(vl);history.append({'epoch':epoch,'train_loss':total/count,'val_loss':vl,'learning_rate':opt.param_groups[0]['lr']})
+   if vl<best-1e-12:best,be,state,stale=vl,epoch,copy.deepcopy(model.state_dict()),0
+   else:
+    stale+=1
+    if stale>=patience:break
+  model.load_state_dict(state);return history,be,best
+ def _save(self,m,name,input_dim,hidden_dim,cfg,epoch,loss):
+  if not self.checkpoint_dir:return None
+  p=self.checkpoint_dir/(name+'.pt');torch.save({'model_state_dict':m.state_dict(),'model':name,'input_dim':input_dim,'hidden_dim':hidden_dim,'training_config':cfg,'best_epoch':epoch,'best_val_loss':loss},p);return str(p)
+ def _plot(self,h,name):
+  if not self.checkpoint_dir:return None
+  try:
+   import matplotlib.pyplot as plt
+   p=self.checkpoint_dir/(name+'_loss.png');plt.plot([x['epoch'] for x in h],[x['train_loss'] for x in h],label='train');plt.plot([x['epoch'] for x in h],[x['val_loss'] for x in h],label='validation');plt.legend();plt.xlabel('Epoch');plt.ylabel('Loss');plt.tight_layout();plt.savefig(p);plt.close();return str(p)
+  except ImportError:return None
+ def run_single_task_price_experiment(self,dataset,input_dim,hidden_dim=32,epochs=5,lr=1e-3,target_key='y_price',*,batch_size=64,patience=5,lr_patience=2,lr_factor=.5,min_lr=1e-6):
+  s=self.chronological_split(dataset);m,sd=self._scale(s['train'][target_key]);model=SingleTaskLSTM(input_dim,hidden_dim,task='price').to(self.device);h,e,b=self._fit(model,[s['train']['X']],[s['val']['X']],(s['train'][target_key]-m)/sd,(s['val'][target_key]-m)/sd,lambda q,x:q(x),lambda p,y:torch.nn.functional.mse_loss(p,y),epochs,batch_size,lr,patience,lr_patience,lr_factor,min_lr)
+  with torch.no_grad():v=model(self._t(s['val']['X'])).cpu().numpy()*sd+m;t=model(self._t(s['test']['X'])).cpu().numpy()*sd+m
+  name='single_task_price' if target_key=='y_price' else 'single_task_return';cfg={'epochs_requested':epochs,'batch_size':batch_size,'hidden_dim':hidden_dim,'lr':lr,'patience':patience};return {'model':name,'metrics':compute_regression_metrics(s['val'][target_key],v),'test_metrics':compute_regression_metrics(s['test'][target_key],t),'loss':h[-1]['train_loss'],'history':h,'best_epoch':e,'best_val_loss':b,'training_config':cfg,'checkpoint':self._save(model,name,input_dim,hidden_dim,cfg,e,b),'loss_plot':self._plot(h,name)}
+ def run_multitask_experiment(self,dataset,input_dim,hidden_dim=32,epochs=5,lr=1e-3,target_key='y_price',**kw):
+  s=self.chronological_split(dataset);m,sd=self._scale(s['train'][target_key]);vm,vs=self._scale(s['train']['y_volatility']);pack=lambda p:np.column_stack(((s[p][target_key]-m)/sd,s[p]['y_direction'],(s[p]['y_volatility']-vm)/vs)).astype('float32');loss=lambda p,y:torch.nn.functional.mse_loss(p['price'],y[:,0])+torch.nn.functional.binary_cross_entropy(p['direction'],y[:,1])+torch.nn.functional.mse_loss(p['volatility'],y[:,2]);model=MultiTaskLSTM(input_dim,hidden_dim).to(self.device);h,e,b=self._fit(model,[s['train']['X']],[s['val']['X']],pack('train'),pack('val'),lambda q,x:q(x),loss,epochs,kw.get('batch_size',64),lr,kw.get('patience',5),kw.get('lr_patience',2),kw.get('lr_factor',.5),kw.get('min_lr',1e-6))
+  def met(p,o):return {('price' if target_key=='y_price' else 'return'):compute_regression_metrics(s[p][target_key],o['price'].cpu().numpy()*sd+m),'direction':compute_classification_metrics(s[p]['y_direction'].astype(int),(o['direction'].cpu().numpy()>=.5).astype(int)),'volatility':compute_regression_metrics(s[p]['y_volatility'],o['volatility'].cpu().numpy()*vs+vm)}
+  with torch.no_grad():v,t=model(self._t(s['val']['X'])),model(self._t(s['test']['X']))
+  cfg={'epochs_requested':epochs,'batch_size':kw.get('batch_size',64),'hidden_dim':hidden_dim,'lr':lr,'patience':kw.get('patience',5)};return {'model':'multitask' if target_key=='y_price' else 'multitask_return','metrics':met('val',v),'test_metrics':met('test',t),'loss':h[-1]['train_loss'],'history':h,'best_epoch':e,'best_val_loss':b,'training_config':cfg,'checkpoint':self._save(model,'multitask',input_dim,hidden_dim,cfg,e,b),'loss_plot':self._plot(h,'multitask')}
+ def run_relational_experiment(self,*args,**kwargs):
+  raise NotImplementedError('Relational runner requires the same mini-batch upgrade before use.')
